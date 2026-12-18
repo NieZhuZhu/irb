@@ -1,0 +1,59 @@
+name: Compare IRB 1291 and master on Ruby head
+on:
+  push:
+    branches: [verify/1291-embedded-vterm-dec18]
+permissions:
+  contents: read
+jobs:
+  vterm:
+    name: VTerm on ${{ matrix.revision }} with latest Reline ${{ matrix.with_latest_reline }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        revision: [pr, base]
+        with_latest_reline: [false, true]
+        include:
+          - revision: pr
+            source: '780347cc32447ed092cb41bb94a88ffad054eb73'
+          - revision: base
+            source: '9c2e5423ead93df06bebe159535dfe4421c82ed7'
+    env:
+      WITH_LATEST_RELINE: ${{ matrix.with_latest_reline }}
+      WITH_VTERM: 1
+      EXPECTED_REV: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - name: Verify the source and install libvterm
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$EXPECTED_REV"
+          sudo apt-get install -y libtool-bin
+          curl --proto '=https' -fsSL --retry 2 -o libvterm-0.1.4.tar.gz https://www.leonerd.org.uk/code/libvterm/libvterm-0.1.4.tar.gz
+          echo 'bc70349e95559c667672fc8c55b9527d9db9ada0fb80a3beda533418d782d3dd  libvterm-0.1.4.tar.gz' | sha256sum -c -
+          tar xzf libvterm-0.1.4.tar.gz
+          cd libvterm-0.1.4
+          sed -i -e 's/^PREFIX=.*$/PREFIX=\/usr/g' Makefile
+          make
+          sudo make install
+      - name: Set up Ruby head
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f
+        with:
+          ruby-version: head
+          bundler-cache: true
+      - name: Record the dependencies used by both tests
+        run: |
+          ruby -v
+          grep -A2 -E '^  remote: .*ruby/(reline|debug|yamatanooroti)' Gemfile.lock
+          grep -E '^    (reline|debug|yamatanooroti) ' Gemfile.lock
+      - name: Run the complete terminal rendering suite
+        run: bundle exec rake test_yamatanooroti
+      - name: Check host encodings and input history
+        run: |
+          bundle exec rake test TEST=test/irb/test_input_method.rb
+          bundle exec rake test TEST=test/irb/test_history.rb
